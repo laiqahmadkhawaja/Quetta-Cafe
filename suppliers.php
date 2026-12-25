@@ -54,8 +54,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->prepare("UPDATE suppliers SET balance_due = balance_due + ? WHERE id = ?")->execute([$due, $supId]);
             }
             if ($paid > 0) {
-                $pdo->prepare("INSERT INTO supplier_payments (supplier_id, amount, payment_method, payment_date, notes) VALUES (?, ?, ?, ?, ?)")
-                    ->execute([$supId, $paid, $_POST['payment_method'] ?? 'Cash', $date, 'Purchase: ' . $itemName]);
+                $pm = $_POST['payment_method'] ?? 'Cash';
+                $accId = resolveAccountId($pdo, $pm, !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null);
+                $pdo->prepare("INSERT INTO supplier_payments (supplier_id, amount, payment_method, account_id, payment_date, notes) VALUES (?, ?, ?, ?, ?, ?)")
+                    ->execute([$supId, $paid, $pm, $accId, $date, 'Purchase: ' . $itemName]);
+                $spId = (int)$pdo->lastInsertId();
+                recordAccountTransaction($pdo, $accId, 'OUT', $paid, 'supplier_payment', $spId, 'Supplier Purchase: ' . $itemName, $date);
             }
             if ($matId) {
                 $pdo->prepare("UPDATE raw_materials SET current_stock = current_stock + ? WHERE id = ?")->execute([$qty, $matId]);
@@ -70,15 +74,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $supId = (int)$_POST['supplier_id'];
         $amount = max(0, (float)$_POST['amount']);
         $method = $_POST['payment_method'] ?? 'Cash';
+        $accId = resolveAccountId($pdo, $method, !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null);
         $date = $_POST['payment_date'] ?: date('Y-m-d');
         $notes = trim($_POST['notes'] ?? 'Balance payment');
 
         if ($supId && $amount > 0) {
             $pdo->beginTransaction();
-            $pdo->prepare("INSERT INTO supplier_payments (supplier_id, amount, payment_method, payment_date, notes) VALUES (?, ?, ?, ?, ?)")
-                ->execute([$supId, $amount, $method, $date, $notes]);
+            $pdo->prepare("INSERT INTO supplier_payments (supplier_id, amount, payment_method, account_id, payment_date, notes) VALUES (?, ?, ?, ?, ?, ?)")
+                ->execute([$supId, $amount, $method, $accId, $date, $notes]);
+            $spId = (int)$pdo->lastInsertId();
             $pdo->prepare("UPDATE suppliers SET balance_due = GREATEST(0, balance_due - ?) WHERE id = ?")
                 ->execute([$amount, $supId]);
+            recordAccountTransaction($pdo, $accId, 'OUT', $amount, 'supplier_payment', $spId, 'Supplier Payment: ' . $notes, $date);
             $pdo->commit();
             flash('main', 'Supplier payment recorded!');
         }
@@ -96,6 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $suppliers = $pdo->query("SELECT * FROM suppliers ORDER BY balance_due DESC, name ASC")->fetchAll();
 $materials = $pdo->query("SELECT * FROM raw_materials ORDER BY name")->fetchAll();
 $packagedItems = $pdo->query("SELECT id, name, sale_unit, pack_size, stock_qty FROM menu_items WHERE is_active = 1 ORDER BY name")->fetchAll();
+$accounts = getActiveAccounts($pdo);
 $recentPurchases = $pdo->query("
     SELECT sp.*, s.name AS supplier_name
     FROM supplier_purchases sp
@@ -176,6 +184,27 @@ $recentPurchases = $pdo->query("
             </div>
             <div class="form-grid">
                 <div class="form-group">
+                    <label>Payment Method</label>
+                    <select name="payment_method" id="supPurMethod" class="form-control">
+                        <option value="Cash">Cash</option>
+                        <option value="JazzCash">JazzCash</option>
+                        <option value="EasyPaisa">EasyPaisa</option>
+                        <option value="Bank">Bank</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Paid From Account</label>
+                    <select name="account_id" id="supPurAccount" class="form-control">
+                        <?php foreach ($accounts as $acc): ?>
+                            <option value="<?= (int)$acc['id'] ?>" data-type="<?= h($acc['account_type']) ?>" data-default="<?= (int)$acc['is_default'] ?>">
+                                <?= h($acc['name']) ?> (<?= formatMoney((float)$acc['current_balance'], $cur) ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            </div>
+            <div class="form-grid">
+                <div class="form-group">
                     <label>Date</label>
                     <input type="date" name="purchase_date" class="form-control" value="<?= date('Y-m-d') ?>">
                 </div>
@@ -216,17 +245,27 @@ $recentPurchases = $pdo->query("
                 <div class="form-grid">
                     <div class="form-group">
                         <label>Method</label>
-                        <select name="payment_method" class="form-control">
+                        <select name="payment_method" id="supPayMethod" class="form-control">
                             <option value="Cash">Cash</option>
                             <option value="JazzCash">JazzCash</option>
                             <option value="EasyPaisa">EasyPaisa</option>
-                            <option value="Bank">Bank Transfer</option>
+                            <option value="Bank">Bank</option>
                         </select>
                     </div>
                     <div class="form-group">
-                        <label>Date</label>
-                        <input type="date" name="payment_date" class="form-control" value="<?= date('Y-m-d') ?>">
+                        <label>Paid From Account</label>
+                        <select name="account_id" id="supPayAccount" class="form-control">
+                            <?php foreach ($accounts as $acc): ?>
+                                <option value="<?= (int)$acc['id'] ?>" data-type="<?= h($acc['account_type']) ?>" data-default="<?= (int)$acc['is_default'] ?>">
+                                    <?= h($acc['name']) ?> (<?= formatMoney((float)$acc['current_balance'], $cur) ?>)
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
                     </div>
+                </div>
+                <div class="form-group">
+                    <label>Date</label>
+                    <input type="date" name="payment_date" class="form-control" value="<?= date('Y-m-d') ?>">
                 </div>
                 <button type="submit" class="btn btn-success">Record Payment</button>
             </form>
@@ -361,6 +400,10 @@ function calcPurTotal() {
     document.getElementById('pPaid').value = tot;
     document.getElementById('pTotalUnits').value = (q * p) + ' units';
 }
+document.addEventListener('DOMContentLoaded', () => {
+    linkMethodToAccount('supPayMethod', 'supPayAccount');
+    linkMethodToAccount('supPurMethod', 'supPurAccount');
+});
 </script>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

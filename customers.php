@@ -17,14 +17,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $cid = (int)$_POST['customer_id'];
         $amt = max(0, (float)$_POST['amount']);
         $method = $_POST['payment_method'] ?? 'Cash';
+        $accId = resolveAccountId($pdo, $method, !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null);
         $date = $_POST['payment_date'] ?: date('Y-m-d');
         $notes = trim($_POST['notes'] ?? 'Udhaar recovery');
         if ($cid && $amt > 0) {
             $pdo->beginTransaction();
-            $pdo->prepare("INSERT INTO customer_payments (customer_id, amount, payment_method, payment_date, notes) VALUES (?, ?, ?, ?, ?)")
-                ->execute([$cid, $amt, $method, $date, $notes]);
+            $pdo->prepare("INSERT INTO customer_payments (customer_id, amount, payment_method, account_id, payment_date, notes) VALUES (?, ?, ?, ?, ?, ?)")
+                ->execute([$cid, $amt, $method, $accId, $date, $notes]);
+            $cpId = (int)$pdo->lastInsertId();
             $pdo->prepare("UPDATE customers SET balance_due = GREATEST(0, balance_due - ?) WHERE id = ?")
                 ->execute([$amt, $cid]);
+            recordAccountTransaction($pdo, $accId, 'IN', $amt, 'customer_payment', $cpId, 'Customer Udhaar Recovery', $date);
             $pdo->commit();
             flash('main', 'Payment received from customer!');
         }
@@ -34,6 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $customers = $pdo->query("SELECT * FROM customers ORDER BY balance_due DESC, name ASC")->fetchAll();
+$accounts = getActiveAccounts($pdo);
 ?>
 
 <div class="grid-2" style="margin-bottom:18px;">
@@ -70,16 +74,27 @@ $customers = $pdo->query("SELECT * FROM customers ORDER BY balance_due DESC, nam
             <div class="form-grid">
                 <div class="form-group">
                     <label>Method</label>
-                    <select name="payment_method" class="form-control">
-                        <option>Cash</option>
-                        <option>JazzCash</option>
-                        <option>EasyPaisa</option>
+                    <select name="payment_method" id="custPayMethod" class="form-control">
+                        <option value="Cash">Cash</option>
+                        <option value="JazzCash">JazzCash</option>
+                        <option value="EasyPaisa">EasyPaisa</option>
+                        <option value="Bank">Bank</option>
                     </select>
                 </div>
                 <div class="form-group">
-                    <label>Date</label>
-                    <input type="date" name="payment_date" class="form-control" value="<?= date('Y-m-d') ?>">
+                    <label>Receive Into Account</label>
+                    <select name="account_id" id="custPayAccount" class="form-control">
+                        <?php foreach ($accounts as $acc): ?>
+                            <option value="<?= (int)$acc['id'] ?>" data-type="<?= h($acc['account_type']) ?>" data-default="<?= (int)$acc['is_default'] ?>">
+                                <?= h($acc['name']) ?> (<?= formatMoney((float)$acc['current_balance'], $cur) ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
+            </div>
+            <div class="form-group">
+                <label>Date</label>
+                <input type="date" name="payment_date" class="form-control" value="<?= date('Y-m-d') ?>">
             </div>
             <button type="submit" class="btn btn-success">Receive Payment</button>
         </form>
@@ -108,4 +123,7 @@ $customers = $pdo->query("SELECT * FROM customers ORDER BY balance_due DESC, nam
     </div>
 </div>
 
+<script>
+document.addEventListener('DOMContentLoaded', () => linkMethodToAccount('custPayMethod', 'custPayAccount'));
+</script>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

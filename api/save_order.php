@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../config/auth.php';
+require_once __DIR__ . '/../includes/functions.php';
 header('Content-Type: application/json; charset=utf-8');
 
 if (!isLoggedIn()) {
@@ -21,6 +22,7 @@ $user = currentUser();
 $orderType = in_array($input['order_type'] ?? '', ['Dine-In', 'Takeaway', 'Delivery']) ? $input['order_type'] : 'Dine-In';
 $tableNo = trim((string)($input['table_no'] ?? ''));
 $paymentMethod = in_array($input['payment_method'] ?? '', ['Cash', 'JazzCash', 'EasyPaisa', 'Bank', 'Udhaar']) ? $input['payment_method'] : 'Cash';
+$accountId = ($paymentMethod === 'Udhaar') ? null : resolveAccountId($pdo, $paymentMethod, !empty($input['account_id']) ? (int)$input['account_id'] : null);
 $customerId = !empty($input['customer_id']) ? (int)$input['customer_id'] : null;
 $discount = max(0, (float)($input['discount'] ?? 0));
 
@@ -70,10 +72,10 @@ try {
     $orderNo = 'QC-' . date('ymd') . '-' . str_pad((string)($todayCount + 1), 3, '0', STR_PAD_LEFT);
 
     $stmtOrd = $pdo->prepare("
-        INSERT INTO orders (order_no, order_type, table_no, payment_method, payment_status, customer_id, subtotal, discount, total_amount, user_id, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+        INSERT INTO orders (order_no, order_type, table_no, payment_method, payment_status, account_id, customer_id, subtotal, discount, total_amount, user_id, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
     ");
-    $stmtOrd->execute([$orderNo, $orderType, $tableNo, $paymentMethod, $paymentStatus, $customerId, $subtotal, $discount, $total, $user['id']]);
+    $stmtOrd->execute([$orderNo, $orderType, $tableNo, $paymentMethod, $paymentStatus, $accountId, $customerId, $subtotal, $discount, $total, $user['id']]);
     $orderId = (int)$pdo->lastInsertId();
 
     $stmtItem = $pdo->prepare("
@@ -90,6 +92,8 @@ try {
 
     if ($paymentMethod === 'Udhaar' && $customerId) {
         $pdo->prepare("UPDATE customers SET balance_due = balance_due + ? WHERE id = ?")->execute([$total, $customerId]);
+    } elseif ($paymentStatus === 'Paid' && $accountId) {
+        recordAccountTransaction($pdo, $accountId, 'IN', $total, 'order', $orderId, 'Order ' . $orderNo);
     }
 
     $pdo->commit();

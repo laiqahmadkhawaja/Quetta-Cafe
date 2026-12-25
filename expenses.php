@@ -8,13 +8,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add_e
     $cat = trim($_POST['category'] ?? 'Miscellaneous');
     $amt = max(0, (float)($_POST['amount'] ?? 0));
     $method = $_POST['payment_method'] ?? 'Cash';
+    $accountId = resolveAccountId($pdo, $method, !empty($_POST['account_id']) ? (int)$_POST['account_id'] : null);
     $paidTo = trim($_POST['paid_to'] ?? '');
     $date = $_POST['expense_date'] ?: date('Y-m-d');
     $notes = trim($_POST['notes'] ?? '');
 
     if ($amt > 0) {
-        $pdo->prepare("INSERT INTO expenses (category, amount, payment_method, paid_to, expense_date, notes) VALUES (?, ?, ?, ?, ?, ?)")
-            ->execute([$cat, $amt, $method, $paidTo, $date, $notes]);
+        $pdo->beginTransaction();
+        $pdo->prepare("INSERT INTO expenses (category, amount, payment_method, account_id, paid_to, expense_date, notes) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$cat, $amt, $method, $accountId, $paidTo, $date, $notes]);
+        $expId = (int)$pdo->lastInsertId();
+        recordAccountTransaction($pdo, $accountId, 'OUT', $amt, 'expense', $expId, 'Expense: ' . $cat . ($paidTo ? ' (' . $paidTo . ')' : ''), $date);
+        $pdo->commit();
         flash('main', 'Expense recorded!');
     }
     header('Location: expenses.php?date=' . urlencode($date));
@@ -22,6 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add_e
 }
 
 $filterDate = $_GET['date'] ?? date('Y-m-d');
+$accounts = getActiveAccounts($pdo);
 
 $expStmt = $pdo->prepare("SELECT * FROM expenses WHERE expense_date = ? ORDER BY id DESC");
 $expStmt->execute([$filterDate]);
@@ -105,13 +111,23 @@ $netCash = $totalIn - $totalOut;
                 </div>
                 <div class="form-group">
                     <label>Payment Method</label>
-                    <select name="payment_method" class="form-control">
-                        <option>Cash</option>
-                        <option>JazzCash</option>
-                        <option>EasyPaisa</option>
-                        <option>Bank</option>
+                    <select name="payment_method" id="expMethod" class="form-control">
+                        <option value="Cash">Cash</option>
+                        <option value="JazzCash">JazzCash</option>
+                        <option value="EasyPaisa">EasyPaisa</option>
+                        <option value="Bank">Bank</option>
                     </select>
                 </div>
+            </div>
+            <div class="form-group">
+                <label>Paid From Account (اکاؤنٹ)</label>
+                <select name="account_id" id="expAccount" class="form-control">
+                    <?php foreach ($accounts as $acc): ?>
+                        <option value="<?= (int)$acc['id'] ?>" data-type="<?= h($acc['account_type']) ?>" data-default="<?= (int)$acc['is_default'] ?>">
+                            <?= h($acc['name']) ?> (<?= formatMoney((float)$acc['current_balance'], $cur) ?>)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
             </div>
             <div class="form-grid">
                 <div class="form-group">
@@ -192,4 +208,7 @@ $netCash = $totalIn - $totalOut;
     </div>
 </div>
 
+<script>
+document.addEventListener('DOMContentLoaded', () => linkMethodToAccount('expMethod', 'expAccount'));
+</script>
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

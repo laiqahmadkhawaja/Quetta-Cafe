@@ -81,6 +81,7 @@ $lowStock = $pdo->query("SELECT * FROM raw_materials WHERE current_stock <= min_
 // Total Supplier Due & Customer Udhaar
 $totalSupDue = (float)$pdo->query("SELECT COALESCE(SUM(balance_due),0) FROM suppliers")->fetchColumn();
 $totalCustDue = (float)$pdo->query("SELECT COALESCE(SUM(balance_due),0) FROM customers")->fetchColumn();
+$accounts = getActiveAccounts($pdo);
 ?>
 
 <div class="grid-4" style="margin-bottom: 18px;">
@@ -150,11 +151,18 @@ $totalCustDue = (float)$pdo->query("SELECT COALESCE(SUM(balance_due),0) FROM cus
             <a href="suppliers.php" class="btn btn-outline btn-sm">🚚 Bulk Purchase</a>
             <a href="reports.php" class="btn btn-outline btn-sm">📈 Daily Closing</a>
         </div>
-        <div style="display:flex; gap:16px; font-size:13px; color:var(--muted); flex-wrap:wrap;">
+        <div style="display:flex; gap:16px; font-size:13px; color:var(--muted); flex-wrap:wrap; margin-bottom:10px;">
             <span>Supplier Payable: <strong style="color:var(--danger);"><?= formatMoney($totalSupDue, $cur) ?></strong></span>
             <?php if (!empty($settings['enable_udhaar'])): ?>
             <span>Customer Udhaar: <strong style="color:var(--warning);"><?= formatMoney($totalCustDue, $cur) ?></strong></span>
             <?php endif; ?>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; border-top:1px dashed var(--border); padding-top:10px;">
+            <?php foreach ($accounts as $acc): ?>
+                <a href="accounts.php?account_id=<?= (int)$acc['id'] ?>" class="badge badge-info" style="font-size:12px; padding:5px 10px;">
+                    <?= h($acc['name']) ?>: <?= formatMoney((float)$acc['current_balance'], $cur) ?>
+                </a>
+            <?php endforeach; ?>
         </div>
     </div>
 </div>

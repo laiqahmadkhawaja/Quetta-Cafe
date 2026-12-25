@@ -6,6 +6,7 @@ $cur = $settings['currency'];
 $categories = $pdo->query("SELECT * FROM categories ORDER BY sort_order, id")->fetchAll();
 $items = $pdo->query("SELECT m.*, c.name AS cat_name, c.group_type FROM menu_items m JOIN categories c ON c.id = m.category_id WHERE m.is_active = 1 ORDER BY c.sort_order, m.name")->fetchAll();
 $customers = $pdo->query("SELECT id, name, balance_due FROM customers ORDER BY name")->fetchAll();
+$accounts = getActiveAccounts($pdo);
 ?>
 
 <div class="pos-layout">
@@ -97,6 +98,17 @@ $customers = $pdo->query("SELECT id, name, balance_due FROM customers ORDER BY n
             </div>
         </div>
 
+        <div class="form-group" id="accountWrap">
+            <label>Receive Into Account (اکاؤنٹ)</label>
+            <select id="accountId" class="form-control">
+                <?php foreach ($accounts as $acc): ?>
+                    <option value="<?= (int)$acc['id'] ?>" data-type="<?= h($acc['account_type']) ?>" data-default="<?= (int)$acc['is_default'] ?>">
+                        <?= h($acc['name']) ?> (<?= formatMoney((float)$acc['current_balance'], $cur) ?>)
+                    </option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+
         <div class="form-group" id="customerWrap" style="display:none;">
             <label>Select Customer (for Udhaar)</label>
             <select id="customerId" class="form-control">
@@ -186,8 +198,24 @@ function clearCart() {
 
 function toggleCustomerSelect() {
     const pm = document.getElementById('paymentMethod').value;
-    document.getElementById('customerWrap').style.display = (pm === 'Udhaar') ? 'block' : 'none';
+    const isUdhaar = (pm === 'Udhaar');
+    document.getElementById('customerWrap').style.display = isUdhaar ? 'block' : 'none';
+    document.getElementById('accountWrap').style.display = isUdhaar ? 'none' : 'block';
+
+    if (!isUdhaar) {
+        const sel = document.getElementById('accountId');
+        let bestIdx = -1;
+        for (let i = 0; i < sel.options.length; i++) {
+            const opt = sel.options[i];
+            if (opt.dataset.type === pm) {
+                if (opt.dataset.default === '1') { bestIdx = i; break; }
+                if (bestIdx === -1) bestIdx = i;
+            }
+        }
+        if (bestIdx !== -1) sel.selectedIndex = bestIdx;
+    }
 }
+document.addEventListener('DOMContentLoaded', toggleCustomerSelect);
 
 function renderCart() {
     const box = document.getElementById('cartItems');
@@ -266,6 +294,7 @@ async function submitOrder() {
                 order_type: document.getElementById('orderType').value,
                 table_no: document.getElementById('tableNo').value,
                 payment_method: pm,
+                account_id: (pm === 'Udhaar') ? null : (document.getElementById('accountId').value || null),
                 customer_id: customerId || null,
                 discount: Number(document.getElementById('discountInput').value || 0)
             })

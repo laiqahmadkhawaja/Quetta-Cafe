@@ -45,6 +45,9 @@ $pageTitle = $pageTitle ?? 'Dashboard';
             <a href="expenses.php" class="nav-link <?= $currentPage === 'expenses.php' ? 'active' : '' ?>">
                 <span class="nav-icon">💸</span> Expenses & Cashbook
             </a>
+            <a href="accounts.php" class="nav-link <?= $currentPage === 'accounts.php' ? 'active' : '' ?>">
+                <span class="nav-icon">🏦</span> Accounts &amp; Wallets
+            </a>
             <a href="suppliers.php" class="nav-link <?= $currentPage === 'suppliers.php' ? 'active' : '' ?>">
                 <span class="nav-icon">🚚</span> Suppliers & Stock
             </a>

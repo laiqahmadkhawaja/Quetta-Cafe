@@ -11,14 +11,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['mark_paid_id'])) {
     $ord->execute([$oid]);
     $row = $ord->fetch();
     if ($row) {
+        $accId = resolveAccountId($pdo, 'Cash');
         $pdo->beginTransaction();
-        $pdo->prepare("UPDATE orders SET payment_status = 'Paid', payment_method = 'Cash' WHERE id = ?")->execute([$oid]);
+        $pdo->prepare("UPDATE orders SET payment_status = 'Paid', payment_method = 'Cash', account_id = ? WHERE id = ?")->execute([$accId, $oid]);
         if ($row['customer_id']) {
             $pdo->prepare("UPDATE customers SET balance_due = GREATEST(0, balance_due - ?) WHERE id = ?")
                 ->execute([$row['total_amount'], $row['customer_id']]);
-            $pdo->prepare("INSERT INTO customer_payments (customer_id, amount, payment_method, payment_date, notes) VALUES (?, ?, 'Cash', CURDATE(), ?)")
-                ->execute([$row['customer_id'], $row['total_amount'], 'Settled order ' . $row['order_no']]);
+            $pdo->prepare("INSERT INTO customer_payments (customer_id, amount, payment_method, account_id, payment_date, notes) VALUES (?, ?, 'Cash', ?, CURDATE(), ?)")
+                ->execute([$row['customer_id'], $row['total_amount'], $accId, 'Settled order ' . $row['order_no']]);
         }
+        recordAccountTransaction($pdo, $accId, 'IN', (float)$row['total_amount'], 'order', $oid, 'Settled Udhaar Order ' . $row['order_no']);
         $pdo->commit();
         flash('main', 'Order ' . $row['order_no'] . ' marked as Paid!');
     }
